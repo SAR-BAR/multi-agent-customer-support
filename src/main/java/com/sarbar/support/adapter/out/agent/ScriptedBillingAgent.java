@@ -1,9 +1,11 @@
 package com.sarbar.support.adapter.out.agent;
 
 import com.sarbar.support.domain.model.CasePost;
+import com.sarbar.support.domain.model.PaymentStatus;
 import com.sarbar.support.domain.model.PostAuthor;
 import com.sarbar.support.domain.model.PostType;
 import com.sarbar.support.domain.port.out.BillingAgent;
+import com.sarbar.support.domain.record.Facts;
 import com.sarbar.support.domain.record.post.EvidenceReplyContent;
 import com.sarbar.support.domain.record.post.FactsContent;
 import com.sarbar.support.domain.record.post.ProblemContent;
@@ -11,6 +13,8 @@ import com.sarbar.support.domain.record.post.ProposalContent;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
@@ -53,11 +57,15 @@ public class ScriptedBillingAgent implements BillingAgent {
     if (facts != null) {
       switch (problem.type()) {
         case DOUBLE_CHARGE -> {
-          int totalPaid = facts.facts().payments().stream().mapToInt(p -> p.amountPaise()).sum();
-          amount = totalPaid - facts.facts().order().totalPaise();
-          if (amount <= 0) amount = facts.facts().order().totalPaise();
-          action = "refund_duplicate_payment";
-          reasoning = "Double charge detected, refunding excess payment";
+          int duplicatePaise = duplicatePaymentPaise(facts.facts());
+          if (duplicatePaise > 0) {
+            amount = duplicatePaise;
+            action = "refund_duplicate_payment";
+            reasoning = "Double charge detected, refunding the duplicate payment";
+          } else {
+            action = "billing_review";
+            reasoning = "Possible double charge, no duplicate payment found";
+          }
         }
         case WRONG_FEE -> {
           boolean freeDelivery =
@@ -114,6 +122,19 @@ public class ScriptedBillingAgent implements BillingAgent {
         evidenceIds,
         challenge.id(),
         Instant.now());
+  }
+
+  private int duplicatePaymentPaise(Facts facts) {
+    Map<Integer, Long> countsByAmount =
+        facts.payments().stream()
+            .filter(p -> p.status() == PaymentStatus.COMPLETED)
+            .collect(
+                Collectors.groupingBy(Facts.PaymentSummary::amountPaise, Collectors.counting()));
+    return countsByAmount.entrySet().stream()
+        .filter(e -> e.getValue() > 1)
+        .mapToInt(Map.Entry::getKey)
+        .max()
+        .orElse(0);
   }
 
   private FactsContent findFacts(List<CasePost> board) {

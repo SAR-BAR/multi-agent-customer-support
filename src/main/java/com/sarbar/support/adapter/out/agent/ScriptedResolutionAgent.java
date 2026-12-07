@@ -46,7 +46,10 @@ public class ScriptedResolutionAgent implements ResolutionAgent {
 
     for (ProblemContent problem : problems) {
       if (problem.type().isOrderProblem()) {
-        responses.add(makeProposal(problem, facts, boardView));
+        CasePost proposal = makeProposal(problem, facts, boardView);
+        if (proposal != null) {
+          responses.add(proposal);
+        }
       }
     }
 
@@ -81,8 +84,7 @@ public class ScriptedResolutionAgent implements ResolutionAgent {
           reasoning = "Customer requested refund";
         }
         default -> {
-          action = "investigate";
-          reasoning = "Order problem requires investigation: " + problem.type();
+          return null;
         }
       }
     }
