@@ -351,7 +351,7 @@ class DecisionEngineTest {
         post(
             PostAuthor.BILLING,
             PostType.PROPOSAL,
-            "{\"problemType\":\"DOUBLE_CHARGE\",\"action\":\"refund\",\"amountPaise\":300000,\"evidenceIds\":[],\"reasoning\":\"double\"}");
+            "{\"problemType\":\"DOUBLE_CHARGE\",\"action\":\"refund\",\"amountPaise\":250000,\"evidenceIds\":[],\"reasoning\":\"double\"}");
     CasePost verdict2 =
         post(
             PostAuthor.RISK,

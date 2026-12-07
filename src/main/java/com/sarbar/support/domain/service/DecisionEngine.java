@@ -3,12 +3,17 @@ package com.sarbar.support.domain.service;
 import com.sarbar.support.domain.model.CasePost;
 import com.sarbar.support.domain.model.DecisionType;
 import com.sarbar.support.domain.model.PostType;
+import com.sarbar.support.domain.model.ProblemType;
 import com.sarbar.support.domain.model.VerdictType;
 import com.sarbar.support.domain.record.Decision;
+import com.sarbar.support.domain.record.post.FactsContent;
 import com.sarbar.support.domain.record.post.MoodContent;
+import com.sarbar.support.domain.record.post.ProblemContent;
 import com.sarbar.support.domain.record.post.ProposalContent;
 import com.sarbar.support.domain.record.post.VerdictContent;
 import com.sarbar.support.domain.record.post.WithdrawalContent;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -48,9 +53,16 @@ public class DecisionEngine {
         proposals.stream().filter(p -> !withdrawnIds.contains(p.id())).toList();
 
     if (activeProposals.isEmpty()) {
-      boolean hasProblems = board.stream().anyMatch(p -> p.type() == PostType.PROBLEM);
-      if (!hasProblems) {
+      List<CasePost> problems = board.stream().filter(p -> p.type() == PostType.PROBLEM).toList();
+      if (problems.isEmpty()) {
         return new Decision(DecisionType.DENY, List.of(), "No problems found on the board");
+      }
+      boolean onlyOrderStatus =
+          problems.stream()
+              .allMatch(p -> parse(p, ProblemContent.class).type() == ProblemType.ORDER_STATUS);
+      if (onlyOrderStatus) {
+        return new Decision(
+            DecisionType.EXECUTE, List.of(), "Order status answered from facts, no action needed");
       }
       return new Decision(DecisionType.ESCALATE, List.of(), "No active proposals to act on");
     }
@@ -67,9 +79,16 @@ public class DecisionEngine {
           "No money involved, safe to execute");
     }
 
+    List<CasePost> countedMoneyProposals = dedupeByActionAndAmount(moneyProposals);
+    Set<Long> droppedDuplicateIds =
+        moneyProposals.stream()
+            .map(CasePost::id)
+            .filter(id -> countedMoneyProposals.stream().noneMatch(p -> p.id().equals(id)))
+            .collect(Collectors.toSet());
+
     List<CasePost> verdicts = board.stream().filter(p -> p.type() == PostType.VERDICT).toList();
 
-    for (CasePost moneyProposal : moneyProposals) {
+    for (CasePost moneyProposal : countedMoneyProposals) {
       VerdictContent verdict = findVerdictForProposal(verdicts, moneyProposal.id());
       if (verdict == null) {
         return new Decision(
@@ -92,7 +111,17 @@ public class DecisionEngine {
     }
 
     int totalMoneyPaise =
-        moneyProposals.stream().mapToInt(p -> parse(p, ProposalContent.class).amountPaise()).sum();
+        countedMoneyProposals.stream()
+            .mapToInt(p -> parse(p, ProposalContent.class).amountPaise())
+            .sum();
+
+    Integer refundablePaise = refundableAmountPaise(board);
+    if (refundablePaise != null && totalMoneyPaise > refundablePaise) {
+      return new Decision(
+          DecisionType.ESCALATE,
+          List.of(),
+          "Total amount " + totalMoneyPaise + " exceeds refundable amount " + refundablePaise);
+    }
 
     if (totalMoneyPaise > autoLimitPaise) {
       return new Decision(
@@ -101,10 +130,41 @@ public class DecisionEngine {
           "Total amount " + totalMoneyPaise + " exceeds auto-limit " + autoLimitPaise);
     }
 
+    List<Long> approvedIds =
+        activeProposals.stream()
+            .map(CasePost::id)
+            .filter(id -> !droppedDuplicateIds.contains(id))
+            .toList();
     return new Decision(
         DecisionType.EXECUTE,
-        activeProposals.stream().map(CasePost::id).toList(),
+        approvedIds,
         "All proposals approved, total " + totalMoneyPaise + " within limit");
+  }
+
+  private List<CasePost> dedupeByActionAndAmount(List<CasePost> moneyProposals) {
+    List<CasePost> kept = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    for (CasePost proposal : moneyProposals) {
+      ProposalContent content = parse(proposal, ProposalContent.class);
+      String key = content.action() + ":" + content.amountPaise();
+      if (seen.add(key)) {
+        kept.add(proposal);
+      }
+    }
+    return kept;
+  }
+
+  private Integer refundableAmountPaise(List<CasePost> board) {
+    CasePost factsPost =
+        board.stream().filter(p -> p.type() == PostType.FACTS).reduce((a, b) -> b).orElse(null);
+    if (factsPost == null) {
+      return null;
+    }
+    FactsContent content = parse(factsPost, FactsContent.class);
+    if (content.facts() == null) {
+      return null;
+    }
+    return content.facts().refundableAmountPaise();
   }
 
   private Decision checkEscalationTriggers(List<CasePost> board) {
