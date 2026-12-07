@@ -44,7 +44,7 @@ public class Referee {
       case PROPOSAL -> routeProposal(board, latest);
       case WITHDRAWAL -> checkAllCovered(board);
       case HANDOFF -> routeHandoff(board, latest);
-      case CHALLENGE -> routeChallenge(latest);
+      case CHALLENGE -> routeChallenge(board, latest);
       case EVIDENCE_REPLY ->
           new NextAction(Actor.RISK, List.of(latest.id()), "Evidence reply needs Risk verdict");
       case VERDICT -> checkAllCovered(board);
@@ -132,9 +132,24 @@ public class Referee {
     return new NextAction(target, List.of(handoffPost.id()), "Handoff to " + target);
   }
 
-  private NextAction routeChallenge(CasePost challengePost) {
+  private NextAction routeChallenge(List<CasePost> board, CasePost challengePost) {
+    Long proposalId = parseContent(challengePost, ChallengeContent.class).proposalPostId();
+
+    if (challengeRoundsForProposal(board, proposalId) > MAX_CHALLENGE_ROUNDS) {
+      return new NextAction(
+          Actor.ESCALATE,
+          List.of(challengePost.id()),
+          "Max challenge rounds exceeded (" + MAX_CHALLENGE_ROUNDS + ")");
+    }
+
+    CasePost challenged =
+        board.stream().filter(p -> p.id().equals(proposalId)).findFirst().orElse(null);
+    Actor target =
+        challenged != null && challenged.author() == PostAuthor.BILLING
+            ? Actor.BILLING
+            : Actor.RESOLUTION;
     return new NextAction(
-        Actor.RESOLUTION, List.of(challengePost.id()), "Challenge needs specialist response");
+        target, List.of(challengePost.id()), "Challenge needs " + target + " response");
   }
 
   NextAction checkAllCovered(List<CasePost> board) {
