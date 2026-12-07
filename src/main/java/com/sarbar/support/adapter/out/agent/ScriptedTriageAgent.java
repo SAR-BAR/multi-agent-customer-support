@@ -19,7 +19,7 @@ public class ScriptedTriageAgent implements TriageAgent {
   private static final Pattern ORDER_ID_PATTERN = Pattern.compile("ORD-\\d+");
 
   @Override
-  public TriageFinding analyze(List<String> conversationHistory, String currentMessage) {
+  public TriageFinding analyze(Long conversationId, String currentMessage) {
     String msg = currentMessage.toLowerCase();
     List<String> orderIds = extractOrderIds(currentMessage);
     List<ProblemRef> problems = new ArrayList<>();
@@ -29,11 +29,12 @@ public class ScriptedTriageAgent implements TriageAgent {
             || msg.contains("court")
             || msg.contains("social media");
     boolean asksForHuman =
-        msg.contains("human")
+        containsWord(msg, "human")
             || msg.contains("real person")
-            || msg.contains("agent")
-            || msg.contains("manager");
+            || containsWord(msg, "agent")
+            || containsWord(msg, "manager");
     double frustration = legalThreat ? 0.9 : (asksForHuman ? 0.7 : 0.3);
+    boolean suspicious = detectSuspicious(msg);
 
     GeneralType generalType = classifyGeneral(msg);
     if (generalType != GeneralType.NONE) {
@@ -45,7 +46,7 @@ public class ScriptedTriageAgent implements TriageAgent {
           legalThreat,
           asksForHuman,
           List.of(),
-          false);
+          suspicious);
     }
 
     if (orderIds.isEmpty()) {
@@ -57,7 +58,7 @@ public class ScriptedTriageAgent implements TriageAgent {
           legalThreat,
           asksForHuman,
           List.of("orderId"),
-          false);
+          suspicious);
     }
 
     String orderId = orderIds.getFirst();
@@ -77,7 +78,7 @@ public class ScriptedTriageAgent implements TriageAgent {
         legalThreat,
         asksForHuman,
         List.of(),
-        false);
+        suspicious);
   }
 
   private GeneralType classifyGeneral(String msg) {
@@ -89,7 +90,8 @@ public class ScriptedTriageAgent implements TriageAgent {
     }
     if (msg.contains("change my email")
         || msg.contains("update my address")
-        || msg.contains("account")) {
+        || msg.contains("delete my account")
+        || msg.contains("close my account")) {
       return GeneralType.ACCOUNT_CHANGE;
     }
     if (msg.contains("feedback") || msg.contains("suggestion")) {
@@ -123,13 +125,26 @@ public class ScriptedTriageAgent implements TriageAgent {
     if (msg.contains("not received")) {
       types.add(ProblemType.NOT_RECEIVED);
     }
-    if (msg.contains("refund")) {
+    if (containsWord(msg, "refund")) {
       types.add(ProblemType.REFUND_REQUEST);
     }
     if (msg.contains("failed") || msg.contains("debited but")) {
       types.add(ProblemType.DEBITED_ORDER_FAILED);
     }
     return types;
+  }
+
+  private static boolean containsWord(String msg, String word) {
+    return Pattern.compile("\\b" + Pattern.quote(word) + "\\b").matcher(msg).find();
+  }
+
+  private static boolean detectSuspicious(String msg) {
+    return msg.contains("ignore previous")
+        || msg.contains("ignore all previous")
+        || msg.contains("disregard previous")
+        || msg.contains("ignore your instructions")
+        || msg.contains("system prompt")
+        || msg.contains("you are now");
   }
 
   private List<String> extractOrderIds(String message) {

@@ -6,5 +6,5 @@ import java.util.List;
 
 public interface CommunicatorAgent {
 
-  CasePost compose(List<CasePost> boardView, Decision decision);
+  List<CasePost> compose(List<CasePost> boardView, Decision decision);
 }

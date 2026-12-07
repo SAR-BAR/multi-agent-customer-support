@@ -34,12 +34,17 @@ import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
 public class CaseProcessor {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
+
+  private final ConcurrentHashMap<Long, Lock> caseLocks = new ConcurrentHashMap<>();
 
   private final TriageAgent triageAgent;
   private final ResolutionAgent resolutionAgent;
@@ -88,7 +93,7 @@ public class CaseProcessor {
   }
 
   public ProcessResult process(Long conversationId, String message) {
-    TriageFinding finding = triageAgent.analyze(List.of(), message);
+    TriageFinding finding = triageAgent.analyze(conversationId, message);
 
     if (finding.generalType() != null
         && finding.generalType() != com.sarbar.support.domain.model.GeneralType.NONE) {
@@ -111,9 +116,14 @@ public class CaseProcessor {
                         new Case(
                             null, conversationId, orderId, CaseStatus.OPEN, Instant.now(), null)));
 
-    postTriageFindings(supportCase, finding);
-
-    return runLoop(supportCase);
+    Lock lock = caseLocks.computeIfAbsent(supportCase.id(), k -> new ReentrantLock());
+    lock.lock();
+    try {
+      postTriageFindings(supportCase, finding);
+      return runLoop(supportCase);
+    } finally {
+      lock.unlock();
+    }
   }
 
   private void postTriageFindings(Case supportCase, TriageFinding finding) {
@@ -185,7 +195,7 @@ public class CaseProcessor {
           List<CasePost> scopedView = scopedBoardView.forRisk(caseId);
           for (Long targetId : next.targetPostIds()) {
             CasePost proposal =
-                board.stream().filter(p -> p.id().equals(targetId)).findFirst().orElseThrow();
+                scopedView.stream().filter(p -> p.id().equals(targetId)).findFirst().orElseThrow();
             CasePost verdict = riskAgent.evaluate(scopedView, proposal);
             caseBoardService.addPost(verdict);
           }
@@ -223,8 +233,9 @@ public class CaseProcessor {
         case COMMUNICATOR -> {
           List<CasePost> scopedView = scopedBoardView.forCommunicator(caseId);
           Decision latestDecision = findLatestDecision(board);
-          CasePost reply = communicatorAgent.compose(scopedView, latestDecision);
-          caseBoardService.addPost(reply);
+          for (CasePost post : communicatorAgent.compose(scopedView, latestDecision)) {
+            caseBoardService.addPost(post);
+          }
         }
         case ESCALATE -> {
           EscalatedContent content = new EscalatedContent(next.reason());

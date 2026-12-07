@@ -2,7 +2,6 @@ package com.sarbar.support.adapter.out.agent.llm;
 
 import com.sarbar.support.domain.port.out.TriageAgent;
 import com.sarbar.support.domain.record.TriageFinding;
-import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
@@ -21,10 +20,9 @@ public class TriageAgentLlm implements TriageAgent {
   }
 
   @Override
-  public TriageFinding analyze(List<String> conversationHistory, String currentMessage) {
-    String prompt = buildPrompt(conversationHistory, currentMessage);
+  public TriageFinding analyze(Long conversationId, String currentMessage) {
     try {
-      TriageFinding finding = assistant.analyze(prompt);
+      TriageFinding finding = assistant.analyze(conversationId, currentMessage);
       log.info(
           "Triage finding: problems={}, generalType={}",
           finding.problems().size(),
@@ -33,26 +31,13 @@ public class TriageAgentLlm implements TriageAgent {
     } catch (Exception e) {
       log.warn("Triage failed, retrying once: {}", e.getMessage());
       try {
-        TriageFinding finding = assistant.analyze(prompt);
+        TriageFinding finding = assistant.analyze(conversationId, currentMessage);
         return validate(finding);
       } catch (Exception retryEx) {
         log.error("Triage retry failed, escalating: {}", retryEx.getMessage());
         throw new AgentFailureException("Triage agent failed after retry", retryEx);
       }
     }
-  }
-
-  private String buildPrompt(List<String> history, String currentMessage) {
-    var sb = new StringBuilder();
-    if (!history.isEmpty()) {
-      sb.append("Previous messages:\n");
-      for (String msg : history) {
-        sb.append("- ").append(msg).append("\n");
-      }
-      sb.append("\n");
-    }
-    sb.append("Current message:\n").append(currentMessage);
-    return sb.toString();
   }
 
   private TriageFinding validate(TriageFinding finding) {

@@ -1,12 +1,15 @@
 package com.sarbar.support.adapter.out.agent.llm;
 
 import com.sarbar.support.domain.model.CasePost;
+import com.sarbar.support.domain.model.DecisionType;
 import com.sarbar.support.domain.model.PostAuthor;
 import com.sarbar.support.domain.model.PostType;
 import com.sarbar.support.domain.port.out.CommunicatorAgent;
 import com.sarbar.support.domain.record.Decision;
+import com.sarbar.support.domain.record.post.HandoffBriefContent;
 import com.sarbar.support.domain.record.post.ReplyContent;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,22 +32,46 @@ public class CommunicatorAgentLlm implements CommunicatorAgent {
   }
 
   @Override
-  public CasePost compose(List<CasePost> boardView, Decision decision) {
+  public List<CasePost> compose(List<CasePost> boardView, Decision decision) {
     Long caseId = boardView.getFirst().caseId();
     String context = buildContext(boardView, decision);
+    CommunicatorResponse response;
     try {
-      CommunicatorResponse response = assistant.compose(context);
-      return toPost(response, caseId);
+      response = assistant.compose(context);
     } catch (Exception e) {
       log.warn("Communicator agent failed, retrying: {}", e.getMessage());
       try {
-        CommunicatorResponse response = assistant.compose(context);
-        return toPost(response, caseId);
+        response = assistant.compose(context);
       } catch (Exception retryEx) {
         log.error("Communicator agent retry failed: {}", retryEx.getMessage());
         throw new AgentFailureException("Communicator agent failed after retry", retryEx);
       }
     }
+
+    List<CasePost> posts = new ArrayList<>();
+    posts.add(toPost(response, caseId));
+    if (decision.type() == DecisionType.ESCALATE) {
+      posts.add(handoffBriefPost(decision, caseId));
+    }
+    return posts;
+  }
+
+  private CasePost handoffBriefPost(Decision decision, Long caseId) {
+    HandoffBriefContent brief =
+        new HandoffBriefContent(
+            "See case board",
+            decision.explanation() != null ? decision.explanation() : "Escalated for human review",
+            List.of(),
+            "Review the case and decide on the resolution");
+    return new CasePost(
+        null,
+        caseId,
+        PostAuthor.COMMUNICATOR,
+        PostType.HANDOFF_BRIEF,
+        toJson(brief),
+        List.of(),
+        null,
+        Instant.now());
   }
 
   private String buildContext(List<CasePost> boardView, Decision decision) {
