@@ -171,10 +171,11 @@ public class CaseProcessor {
   private ProcessResult runLoop(Case supportCase) {
     Long caseId = supportCase.id();
     int maxIterations = 30;
+    Set<Long> reacted = new HashSet<>();
 
     for (int i = 0; i < maxIterations; i++) {
       List<CasePost> board = caseBoardService.allPosts(caseId);
-      NextAction next = referee.decideNext(board);
+      NextAction next = referee.decideNext(board, reacted);
 
       switch (next.actor()) {
         case RESOLUTION -> {
@@ -183,6 +184,7 @@ public class CaseProcessor {
           for (CasePost post : posts) {
             caseBoardService.addPost(post);
           }
+          reacted.addAll(next.targetPostIds());
         }
         case BILLING -> {
           List<CasePost> scopedView = scopedBoardView.forBilling(caseId);
@@ -190,6 +192,7 @@ public class CaseProcessor {
           for (CasePost post : posts) {
             caseBoardService.addPost(post);
           }
+          reacted.addAll(next.targetPostIds());
         }
         case RISK -> {
           List<CasePost> scopedView = scopedBoardView.forRisk(caseId);
@@ -199,6 +202,7 @@ public class CaseProcessor {
             CasePost verdict = riskAgent.evaluate(scopedView, proposal);
             caseBoardService.addPost(verdict);
           }
+          reacted.addAll(next.targetPostIds());
         }
         case DECISION_ENGINE -> {
           Decision decision = runSagaIfNeeded(supportCase, board, decisionEngine.decide(board));
